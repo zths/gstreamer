@@ -1820,6 +1820,30 @@ gst_ffmpegviddec_do_qos (GstFFMpegVidDec * ffmpegdec,
   }
 }
 
+/* A direct-rendered buffer can carry the coded size (e.g. 1008x800 for a
+ * 1000x800 stream) when the pool was set up before cropping was known.
+ * Such a buffer must not be pushed with the cropped caps. */
+static gboolean
+video_meta_matches_output_state (GstFFMpegVidDec * ffmpegdec,
+    GstBuffer * buffer)
+{
+  GstVideoMeta *vmeta = gst_buffer_get_video_meta (buffer);
+  GstVideoInfo *info = &ffmpegdec->output_state->info;
+
+  if (!vmeta)
+    return TRUE;
+
+  if (vmeta->width == GST_VIDEO_INFO_WIDTH (info) &&
+      vmeta->height == GST_VIDEO_INFO_HEIGHT (info))
+    return TRUE;
+
+  GST_WARNING_OBJECT (ffmpegdec,
+      "video meta uses %dx%d instead of %dx%d, copying the frame",
+      vmeta->width, vmeta->height, GST_VIDEO_INFO_WIDTH (info),
+      GST_VIDEO_INFO_HEIGHT (info));
+  return FALSE;
+}
+
 /* get an outbuf buffer with the current picture */
 static GstFlowReturn
 get_output_buffer (GstFFMpegVidDec * ffmpegdec, GstVideoCodecFrame * frame)
@@ -2031,27 +2055,14 @@ gst_ffmpegviddec_video_frame (GstFFMpegVidDec * ffmpegdec,
   pool = gst_video_decoder_get_buffer_pool (GST_VIDEO_DECODER (ffmpegdec));
   if (G_UNLIKELY (output_frame->output_buffer == NULL)) {
     *ret = get_output_buffer (ffmpegdec, output_frame);
-  } else if (G_UNLIKELY (output_frame->output_buffer->pool != pool)) {
+  } else if (G_UNLIKELY (output_frame->output_buffer->pool != pool
+          || !video_meta_matches_output_state (ffmpegdec,
+              output_frame->output_buffer))) {
     GstBuffer *tmp = output_frame->output_buffer;
     output_frame->output_buffer = NULL;
     *ret = get_output_buffer (ffmpegdec, output_frame);
     gst_buffer_unref (tmp);
   }
-#ifndef G_DISABLE_ASSERT
-  else {
-    GstVideoMeta *vmeta =
-        gst_buffer_get_video_meta (output_frame->output_buffer);
-    if (vmeta) {
-      GstVideoInfo *info = &ffmpegdec->output_state->info;
-      if (vmeta->width != GST_VIDEO_INFO_WIDTH (info) ||
-          vmeta->height != GST_VIDEO_INFO_HEIGHT (info)) {
-        g_error ("video meta uses %dx%d instead of %dx%d",
-            vmeta->width, vmeta->height, GST_VIDEO_INFO_WIDTH (info),
-            GST_VIDEO_INFO_HEIGHT (info));
-      }
-    }
-  }
-#endif
   gst_object_unref (pool);
 
   if (G_UNLIKELY (*ret != GST_FLOW_OK))
