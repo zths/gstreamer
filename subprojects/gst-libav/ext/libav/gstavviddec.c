@@ -2579,7 +2579,13 @@ gst_ffmpegviddec_decide_allocation (GstVideoDecoder * decoder, GstQuery * query)
           if (ffmpegdec->internal_pool)
             gst_object_unref (ffmpegdec->internal_pool);
           ffmpegdec->internal_pool = gst_object_ref (pool);
-          ffmpegdec->pool_width = GST_VIDEO_INFO_WIDTH (&state->info);
+          /* get_buffer2() sees the coded width (e.g. 1008 for a 1000 wide
+           * H.264 stream); recording the display width here would make it
+           * replace this pool and request a reconfigure on every frame. The
+           * pool already carries enough right padding for the coded width. */
+          ffmpegdec->pool_width =
+              MAX (GST_VIDEO_INFO_WIDTH (&state->info),
+              ffmpegdec->context->coded_width);
           ffmpegdec->pool_height =
               MAX (GST_VIDEO_INFO_HEIGHT (&state->info),
               ffmpegdec->context->coded_height);
